@@ -8,8 +8,9 @@ import com.google.android.gms.auth.api.signin.GoogleSignInClient
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.Scope
 import com.rudra.rudrastudio.model.DriveFileItem
+import com.rudra.rudrastudio.model.ShotItem
 import com.rudra.rudrastudio.model.StudioProject
-import com.rudra.rudrastudio.model.VideoClip
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -19,13 +20,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/**
- * Pure Native Google Drive REST API v3 Client (Zero Termux, Zero Internal Storage File Manager!):
- * - Signs in via native Android Google Sign-In with Drive scope
- * - Browses live Google Drive folders & files directly (Telegram Raw, In Progress, Rudra studio new, YouTube video, My Drive)
- * - Streams videos directly into Media3 ExoPlayer with Bearer auth header (0 MB permanent phone storage)
- * - Downloads .gstudio.zip into temporary cache only while open, and uploads/deletes directly via Drive v3 API
- */
 object NativeGoogleDriveClient {
 
     private const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
@@ -139,7 +133,6 @@ object NativeGoogleDriveClient {
             val token = refreshToken(context).getOrThrow()
             val mediaUrl = "https://www.googleapis.com/drive/v3/files/${item.driveId}?alt=media"
             if (item.isZip) {
-                // Download .gstudio.zip into temporary cache, unpack via repo, delete temp zip immediately
                 val tmpZip = File(context.cacheDir, "drive_tmp_${System.currentTimeMillis()}.zip")
                 try {
                     val conn = (URL(mediaUrl).openConnection() as HttpURLConnection).apply {
@@ -161,44 +154,40 @@ object NativeGoogleDriveClient {
                     tmpZip.delete()
                 }
             } else {
-                // Direct Cloud Video Stream (0 MB internal storage!)
-                val cleanTitle = item.name.substringBeforeLast(".")
+                val cleanTitle = item.name.substringBeforeLast(".").ifBlank { item.name }
+                val durationSec = 30.0
+                val count = 4
+                val step = durationSec / count
+                val shots = (0 until count).map { i ->
+                    ShotItem(
+                        id = i + 1,
+                        t0 = i * step,
+                        t1 = (i + 1) * step,
+                        clip = i,
+                        label = "Clip ${i + 1}",
+                        ramp = "linear_silk",
+                        trans = if (i == 0) "none" else "whip_pan",
+                        vfx = "none",
+                        anim = "none"
+                    )
+                }
+                val beats = (1..8).map { (durationSec / 9.0) * it }
+                val waves = List(96) { idx -> (0.25f + 0.65f * kotlin.math.abs(kotlin.math.sin(idx * 0.37)).toFloat()) }
                 val project = StudioProject(
                     id = "drive_${item.driveId}",
-                    title = cleanTitle.ifBlank { item.name },
-                    duration = 30.0,
+                    title = cleanTitle.uppercase(),
+                    subtitle = "Live Google Drive Stream",
+                    duration = durationSec,
+                    fps = 60,
+                    bpm = 128.0,
+                    beats = beats,
+                    waveBars = waves,
+                    shots = shots,
                     videoUri = mediaUrl,
-                    clips = listOf(
-                        VideoClip(
-                            id = "clip_drive_${item.driveId}",
-                            name = cleanTitle,
-                            sourceStart = 0.0,
-                            sourceEnd = 30.0,
-                            timelineStart = 0.0,
-                            timelineEnd = 30.0
-                        )
-                    )
+                    sourceDriveName = item.name
                 )
                 Result.success(project)
             }
-        } catch (e: Throwable) {
-            Result.failure(e)
-        }
-    }
-
-    fun deleteDriveFile(context: Context, fileId: String): Result<Boolean> {
-        return try {
-            val token = refreshToken(context).getOrThrow()
-            val conn = (URL("https://www.googleapis.com/drive/v3/files/$fileId").openConnection() as HttpURLConnection).apply {
-                requestMethod = "DELETE"
-                connectTimeout = 12000
-                readTimeout = 15000
-                setRequestProperty("Authorization", "Bearer $token")
-            }
-            val code = conn.responseCode
-            conn.disconnect()
-            if (code in 200..299 || code == 204) Result.success(true)
-            else Result.failure(IllegalStateException("Delete HTTP $code"))
         } catch (e: Throwable) {
             Result.failure(e)
         }
@@ -216,7 +205,7 @@ object NativeGoogleDriveClient {
             val boundary = "rudra_studio_boundary_${System.currentTimeMillis()}"
             val metaJson = JSONObject().apply {
                 put("name", fileName)
-                put("parents", org.json.JSONArray().put(folderId))
+                put("parents", JSONArray().put(folderId))
             }.toString()
 
             val payload = ByteArrayOutputStream().apply {
