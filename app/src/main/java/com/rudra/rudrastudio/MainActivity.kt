@@ -167,7 +167,7 @@ class MainActivity : ComponentActivity() {
                             onSaveToDriveFolder = { updated ->
                                 lastOpenedProject = updated
                                 val jsonBytes = StudioParser.toJson(updated).toByteArray(Charsets.UTF_8)
-                                val safeName = updated.title.replace(Regex("[^A-Za-z0-9_\-\s]"), "").trim().ifBlank { "RudraProject" } + ".json"
+                                val safeName = updated.title.replace(Regex("[^A-Za-z0-9_ -]"), "").trim().ifBlank { "RudraProject" } + ".json"
                                 NativeGoogleDriveClient.uploadBytesToFolder(
                                     applicationContext,
                                     currentFolderId,
